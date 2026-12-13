@@ -302,9 +302,16 @@ async function apiJson(path, opts){
   const r = await api(path, opts);
   if(r.status === 204) return null;
   const j = await r.json().catch(() => null);
-  if(!r.ok){ const e = new Error(j?.error?.message || ('HTTP ' + r.status)); e.status = r.status; e.reason = j?.error?.reason; throw e; }
+  if(!r.ok){
+    const e = new Error(j?.error?.message || j?.error_description || ('HTTP ' + r.status)); e.status = r.status; e.reason = j?.error?.reason;
+    lastErr = `${new Date().toLocaleTimeString('nl-NL')} · ${path.split('?')[0]} · HTTP ${r.status}${e.reason ? ' ' + e.reason : ''} · ${e.message}`;
+    S.set('lasterr', lastErr);
+    throw e;
+  }
   return j;
 }
+let lastErr = S.get('lasterr') || '';
+const errTxt = e => `<small style="display:block;margin-top:10px;font-size:14px">(${esc(e?.status ? 'HTTP ' + e.status + (e.reason ? ' ' + e.reason : '') + ': ' + e.message : (e?.message || 'geen verbinding'))})</small>`;
 const okResp = r => r.ok || r.status === 204;
 
 /* ---------- helpers ---------- */
@@ -378,7 +385,7 @@ let pollN = 0;
 async function poll(){
   if(document.hidden || !S.get('rt')) return;
   try{
-    const needQ = pollN++ % 2 === 0;
+    const needQ = pollN++ % 4 === 0;
     const [pl, q] = await Promise.all([apiJson('/me/player'), needQ ? apiJson('/me/player/queue') : Promise.resolve(null)]);
     if(q) ctxQ = q.queue || [];
     const it = pl?.item;
@@ -407,7 +414,7 @@ setInterval(() => {
   if(np.playing && np.dur && appQ.length && !committed && np.dur - p <= FEED_MS) feed();
   if(np.playing && np.dur && p >= np.dur){ np.playing = false; setTimeout(poll, 1500); }
 }, 1000);
-setInterval(poll, 5000);
+setInterval(poll, 8000);
 document.addEventListener('visibilitychange', () => { if(!document.hidden){ poll(); keepAwake(); } });
 
 /* ---------- gast-naam ---------- */
@@ -479,8 +486,10 @@ async function search(q, more){
   if(!q.trim()){ renderHome(); return; }
   if(!more) $('res').innerHTML = '<div class="hint">Zoeken…</div>';
   try{
-    const p = new URLSearchParams({q, type:'track', limit:LIMIT, offset:sOff, market:'from_token'});
-    const j = await apiJson('/search?' + p);
+    const p = new URLSearchParams({q, type:'track', limit:LIMIT, offset:sOff});
+    let j;
+    try{ j = await apiJson('/search?' + p + '&market=from_token'); }
+    catch(e1){ if(e1.status && e1.status !== 429 && e1.status !== 401) j = await apiJson('/search?' + p); else throw e1; }
     if(seq !== sSeq) return;
     let items = (j?.tracks?.items || []).filter(Boolean);
     const total = j?.tracks?.total || 0;
@@ -491,13 +500,13 @@ async function search(q, more){
       + (hasMore ? '<button type="button" class="more" id="more">Meer resultaten</button>' : '');
   }catch(e){
     if(seq !== sSeq) return;
-    $('res').innerHTML = '<div class="hint">Zoeken lukt nu niet. Controleer de wifi en probeer opnieuw.</div>';
+    $('res').innerHTML = '<div class="hint">' + (e.status === 429 ? 'Spotify vraagt even rust. Probeer het over een minuut opnieuw.' : 'Zoeken lukt nu niet. Probeer het opnieuw.') + errTxt(e) + '</div>';
   }
 }
 async function playlistTracks(pid){
   const c = catCache[pid];
   if(c && Date.now() - c.at < 10 * 60000) return c.items;
-  let out = [], url = `/playlists/${encodeURIComponent(pid)}/items?` + new URLSearchParams({limit:50, offset:0, market:'from_token'});
+  let out = [], url = `/playlists/${encodeURIComponent(pid)}/items?` + new URLSearchParams({limit:50, offset:0});
   for(let page = 0; page < 10 && url; page++){
     const j = await apiJson(url);
     (j?.items || []).forEach(x => { const t = x?.item || x?.track; if(t && t.type === 'track' && !t.is_local && t.uri) out.push(t); });
@@ -658,6 +667,7 @@ function openHost(){
   $('optTitle').value = opt.title; $('optPin').value = ''; $('hostMsg').textContent = '';
   if(!/playlist-read-private/.test(S.get('scope') || 'playlist-read-private')) $('hostMsg').textContent = 'Log één keer opnieuw in om categorieën te kunnen gebruiken.';
   renderHostQueue(); renderCats();
+  if(lastErr && !$('hostMsg').textContent) $('hostMsg').textContent = 'Laatste Spotify-fout: ' + lastErr;
   $('host').classList.remove('hidden'); loadDevices();
 }
 $('hostSave').addEventListener('click', () => {
