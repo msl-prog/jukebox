@@ -177,11 +177,15 @@ input:focus{border-color:var(--acc);outline:none}
     <h3>Categorieën</h3>
     <p>Elke categorie is een playlist van jouw eigen account. Spotify geeft de inhoud van playlists van anderen (ook die van Spotify zelf) niet meer vrij: kopieer de nummers naar een eigen playlist.</p>
     <div class="hc"><ul id="hc"></ul></div>
+    <div class="btns"><button type="button" class="pri" id="myPlBtn">Kies uit mijn playlists</button></div>
+    <div class="hc"><ul id="myPl"></ul></div>
+    <p>Of plak een link:</p>
     <div class="inl">
       <input id="catName" maxlength="30" placeholder="Naam, bijv. Nederlandstalig">
       <input id="catUrl" placeholder="Link van de playlist (Delen > Link kopiëren)">
       <button type="button" id="catAdd">Toevoegen</button>
     </div>
+    <p id="catMsg" style="color:var(--ink)"></p>
 
     <h3>Limiet</h3>
     <label>Maximaal aantal nummers per persoon tegelijk in de wachtrij (0 = geen limiet)
@@ -614,23 +618,47 @@ const parsePid = s => {
   const m = s.match(/playlist[\/:]([A-Za-z0-9]{22})/) || s.match(/^([A-Za-z0-9]{22})$/);
   return m ? m[1] : null;
 };
-$('catAdd').addEventListener('click', async () => {
-  const name = $('catName').value.trim(), pid = parsePid($('catUrl').value);
-  if(!name){ $('hostMsg').textContent = 'Geef de categorie een naam.'; return; }
-  if(!pid){ $('hostMsg').textContent = 'Dat is geen Spotify-playlistlink. Gebruik in Spotify: Delen > Link kopiëren.'; return; }
-  $('hostMsg').textContent = 'Playlist controleren…';
+async function addCat(name, pid){
+  const msg = t => { $('catMsg').textContent = t; };
+  if(!name){ msg('Geef de categorie een naam.'); return false; }
+  if(!pid){ msg(/spotify\.link|spoti\.fi/.test($('catUrl').value) ? 'Dit is een verkorte link. Gebruik liever de knop Kies uit mijn playlists.' : 'Dat is geen Spotify-playlistlink. Gebruik de knop Kies uit mijn playlists.'); return false; }
+  if(opt.cats.some(c => c.pid === pid)){ msg('Deze playlist is al een categorie.'); return false; }
+  msg('Playlist controleren…');
   try{
     delete catCache[pid];
     const n = (await playlistTracks(pid)).length;
-    if(!n){ $('hostMsg').textContent = 'Spotify geeft geen nummers uit deze playlist. Is het een playlist van je eigen account?'; return; }
+    if(!n){ msg('Spotify geeft geen nummers uit deze playlist. Is hij leeg, of niet van je eigen account?'); return false; }
     S.setJ('cats', opt.cats.concat([{name, pid}]));
-    $('catName').value = ''; $('catUrl').value = '';
-    $('hostMsg').textContent = `Categorie ${name} toegevoegd (${n} nummers).`; renderCats();
+    msg(`Categorie ${name} toegevoegd (${n} nummers).`); renderCats(); renderHome();
+    return true;
   }catch(e){
-    $('hostMsg').textContent = e.status === 403 || e.status === 404
-      ? 'Deze playlist is niet leesbaar. Alleen playlists van je eigen account werken. Log opnieuw in als je dat na de update nog niet gedaan hebt.'
-      : 'Controleren lukte niet: ' + e.message;
+    msg((e.status === 403 || e.status === 404
+      ? 'Deze playlist is niet leesbaar. Alleen playlists van je eigen account werken.'
+      : 'Controleren lukte niet.') + ` (HTTP ${e.status || '-'}${e.reason ? ' ' + e.reason : ''}: ${e.message})`);
+    return false;
   }
+}
+$('catAdd').addEventListener('click', async () => {
+  if(await addCat($('catName').value.trim(), parsePid($('catUrl').value))){ $('catName').value = ''; $('catUrl').value = ''; }
+});
+let myPls = [];
+$('myPlBtn').addEventListener('click', async () => {
+  $('myPl').innerHTML = '<li><span>Playlists ophalen…</span></li>';
+  try{
+    let out = [], url = '/me/playlists?limit=50';
+    for(let i = 0; i < 4 && url; i++){ const j = await apiJson(url); out = out.concat((j?.items || []).filter(Boolean)); url = j?.next ? j.next.replace(API, '') : null; }
+    myPls = out;
+    $('myPl').innerHTML = out.length ? out.map((pl, i) => `<li><span>${esc(pl.name)} <small>${esc(pl.owner?.display_name || '')}</small></span><button type="button" data-pl="${i}">Maak categorie</button></li>`).join('')
+      : '<li><span>Geen playlists gevonden.</span></li>';
+  }catch(e){ $('myPl').innerHTML = `<li><span>Ophalen lukte niet (HTTP ${esc(e.status || '-')}: ${esc(e.message)})</span></li>`; }
+});
+$('myPl').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-pl]'); if(!b) return;
+  const pl = myPls[+b.dataset.pl]; if(!pl) return;
+  b.disabled = true; b.textContent = 'Bezig…';
+  const ok = await addCat(($('catName').value.trim() || pl.name).slice(0, 30), pl.id);
+  b.textContent = ok ? 'Toegevoegd' : 'Mislukt'; if(!ok) b.disabled = false;
+  if(ok) $('catName').value = '';
 });
 $('hc').addEventListener('click', e => {
   const b = e.target.closest('button'); if(!b) return;
@@ -664,7 +692,7 @@ $('devs').addEventListener('click', async e => {
 $('devRefresh').addEventListener('click', loadDevices);
 function openHost(){
   $('optExpl').checked = opt.expl; $('optSearch').checked = opt.search; $('optLimit').value = opt.limit;
-  $('optTitle').value = opt.title; $('optPin').value = ''; $('hostMsg').textContent = '';
+  $('optTitle').value = opt.title; $('optPin').value = ''; $('hostMsg').textContent = ''; $('catMsg').textContent = ''; $('myPl').innerHTML = '';
   if(!/playlist-read-private/.test(S.get('scope') || 'playlist-read-private')) $('hostMsg').textContent = 'Log één keer opnieuw in om categorieën te kunnen gebruiken.';
   renderHostQueue(); renderCats();
   if(lastErr && !$('hostMsg').textContent) $('hostMsg').textContent = 'Laatste Spotify-fout: ' + lastErr;
