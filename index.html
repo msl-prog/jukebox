@@ -167,7 +167,7 @@ input:focus{border-color:var(--acc);outline:none}
 <!-- host panel -->
 <div class="ov hidden" id="host">
   <div class="card">
-    <h2>Beheer</h2>
+    <h2>Beheer <small style="font-size:14px;color:var(--dim);font-weight:400">versie 4</small></h2>
 
     <h3>Wachtrij van gasten</h3>
     <p>Bovenste nummer gaat als eerste. Een nummer dat al bij Spotify klaarstaat (vlak voor het einde van het huidige nummer), kan hier niet meer weg.</p>
@@ -739,13 +739,25 @@ $('setupForm').addEventListener('submit', e => {
   login().catch(err => { $('setupErr').textContent = 'Kon inloggen niet starten: ' + err.message; });
 });
 
+/* ---------- zelf-update: haal nieuwe versie op zonder cache ---------- */
+const VERSION = 'versie 4';
+async function checkUpdate(){
+  try{
+    const r = await fetch(location.pathname + '?nocache=' + Date.now(), {cache:'no-store'});
+    const t = await r.text();
+    const m = t.match(/const VERSION = '([^']+)'/);
+    if(m && m[1] !== VERSION && $('host').classList.contains('hidden') && $('nameOv').classList.contains('hidden')) location.replace(location.pathname + '?v=' + encodeURIComponent(m[1]));
+  }catch(e){}
+}
+setInterval(checkUpdate, 15 * 60000);
+
 /* ---------- start ---------- */
 async function start(){
   applyTitle();
   const err = await handleCallback();
   if(err || !S.get('cid') || !S.get('rt')){ showSetup(err); return; }
   $('setup').classList.add('hidden'); $('app').classList.remove('hidden');
-  renderHome(); renderQueue(); poll(); keepAwake(); bumpIdle();
+  renderHome(); renderQueue(); poll(); keepAwake(); bumpIdle(); setTimeout(checkUpdate, 5000);
 }
 start();
 }
